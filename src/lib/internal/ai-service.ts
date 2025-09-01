@@ -77,7 +77,7 @@ export class AIService {
 
     const freestyleToolsets = await mcp.getToolsets();
 
-    // Save message to memory
+    // Save incoming message to memory
     const memory = await agent.getMemory();
     if (memory) {
       await memory.saveMessages({
@@ -98,12 +98,17 @@ export class AIService {
       });
     }
 
+    // Load previous messages from memory to maintain conversation context
+    const previousMessages = await AIService.loadMessagesFromMemory(agent, appId);
+    console.log(`Loading ${previousMessages.length} previous messages for conversation context`);
+
     const messageList = new MessageList({
       resourceId: appId,
       threadId: appId,
     });
 
-    const stream = await agent.stream([], {
+    // Add previous messages to the conversation context
+    const stream = await agent.stream(previousMessages, {
       threadId: appId,
       resourceId: appId,
       maxSteps: options?.maxSteps ?? 100,
@@ -126,6 +131,26 @@ export class AIService {
       async onStepFinish(step: { response: { messages: unknown[] } }) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         messageList.add(step.response.messages as any, "response");
+        
+        // Also save AI responses to persistent memory
+        const memory = await agent.getMemory();
+        if (memory && step.response.messages.length > 0) {
+          try {
+            await memory.saveMessages({
+              messages: step.response.messages.map((msg: any) => ({
+                ...msg,
+                id: msg.id || crypto.randomUUID(), // Generate ID if missing
+                threadId: appId,
+                resourceId: appId,
+                createdAt: new Date(),
+              })),
+            });
+            console.log(`Saved ${step.response.messages.length} AI response messages to memory`);
+          } catch (error) {
+            console.error("Error saving AI response to memory:", error);
+          }
+        }
+        
         options?.onStepFinish?.(step);
       },
       onError: async (error: { error: unknown }) => {
@@ -195,6 +220,46 @@ export class AIService {
       threadId: appId,
     });
     return messageList.drainUnsavedMessages();
+  }
+
+  /**
+   * Load messages from memory for conversation context
+   *
+   * This method retrieves previous messages from the conversation thread
+   * to maintain context across interactions.
+   *
+   * @param agent - The Mastra agent to use for memory operations
+   * @param appId - The application ID (used as threadId)
+   * @returns Promise<unknown[]> - Array of previous messages
+   */
+  static async loadMessagesFromMemory(
+    agent: Agent,
+    appId: string
+  ): Promise<unknown[]> {
+    try {
+      const memory = await agent.getMemory();
+      if (!memory) {
+        console.warn("No memory instance available for loading messages");
+        return [];
+      }
+
+      // Load messages for this specific thread/app
+      const messages = await memory.getMessages({
+        threadId: appId,
+        resourceId: appId,
+      });
+
+      if (messages && messages.length > 0) {
+        console.log(`Successfully loaded ${messages.length} messages from memory`);
+        return messages;
+      } else {
+        console.log("No previous messages found in memory");
+        return [];
+      }
+    } catch (error) {
+      console.error("Error loading messages from memory:", error);
+      return [];
+    }
   }
 
   /**

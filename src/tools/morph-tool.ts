@@ -5,7 +5,7 @@ import OpenAI from "openai";
 import { FreestyleDevServerFilesystem } from "freestyle-sandboxes";
 
 const openai = new OpenAI({
-  apiKey: process.env.MORPH_API_KEY,
+  apiKey: process.env.MORPH_API_KEY || "dummy-key",
   baseURL: "https://api.morphllm.com/v1",
 });
 
